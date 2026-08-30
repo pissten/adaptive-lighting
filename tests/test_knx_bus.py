@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from homeassistant.components.adaptive_lighting.knx_bus import (
     KnxPhysicalOffHook,
     is_group_write_or_response,
-    payload_brightness_is_zero,
+    payload_brightness_raw,
     payload_is_binary_off,
     payload_is_brightness,
     telegram_destination,
@@ -80,8 +80,8 @@ def test_incoming_off_marks_physical_off():
     manager.mark_physical_off.assert_called_once_with("light.downlights_stue")
 
 
-def test_incoming_on_does_not_mark_physical_off():
-    """Incoming ON must not set the physical-off guard."""
+def test_incoming_on_clears_physical_off_without_adapting():
+    """Incoming ON only clears the off-guard. It must not force-adapt."""
     manager = MagicMock()
     manager.lights = {"light.downlights_stue"}
     hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
@@ -95,7 +95,9 @@ def test_incoming_on_does_not_mark_physical_off():
         ),
     )
     manager.mark_physical_off.assert_not_called()
-    manager.notify_knx_physical_on.assert_called_once_with("light.downlights_stue")
+    manager.clear_physical_off.assert_called_once_with("light.downlights_stue")
+    assert not manager.notify_knx_physical_on.called
+    assert not manager.notify_knx_external_brightness.called
 
 
 def test_payload_is_brightness():
@@ -103,12 +105,13 @@ def test_payload_is_brightness():
     assert payload_is_brightness(GroupValueWrite(DPTArray((64,))))
     assert not payload_is_brightness(GroupValueWrite(DPTBinary(1)))
     assert not payload_is_brightness(GroupValueRead())
-    assert payload_brightness_is_zero(GroupValueWrite(DPTArray((0,))))
-    assert not payload_brightness_is_zero(GroupValueWrite(DPTArray((64,))))
+    assert payload_brightness_raw(GroupValueWrite(DPTArray((64,)))) == 64
+    assert payload_brightness_raw(GroupValueWrite(DPTArray((0,)))) == 0
+    assert payload_brightness_raw(GroupValueWrite(DPTBinary(1))) is None
 
 
-def test_incoming_brightness_notifies_physical_on():
-    """Incoming brightness on the dimming address starts immediate adaptation."""
+def test_incoming_brightness_notifies_external_change():
+    """Incoming brightness on an already-mapped dimming address is reported."""
     manager = MagicMock()
     manager.lights = {"light.bad"}
     hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
@@ -122,12 +125,12 @@ def test_incoming_brightness_notifies_physical_on():
             payload=GroupValueWrite(DPTArray((64,))),
         ),
     )
-    manager.notify_knx_brightness.assert_called_once_with("light.bad")
+    manager.notify_knx_external_brightness.assert_called_once_with("light.bad", 64)
     manager.mark_physical_off.assert_not_called()
 
 
-def test_incoming_brightness_zero_marks_physical_off():
-    """Brightness 0% is treated as off, not as a PIR turn-on."""
+def test_incoming_brightness_zero_is_not_physical_off():
+    """Brightness 0% must not be treated as off; only 1-bit OFF is."""
     manager = MagicMock()
     manager.lights = {"light.bad"}
     hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
@@ -141,8 +144,8 @@ def test_incoming_brightness_zero_marks_physical_off():
             payload=GroupValueWrite(DPTArray((0,))),
         ),
     )
-    manager.mark_physical_off.assert_called_once_with("light.bad")
-    manager.notify_knx_brightness.assert_not_called()
+    manager.mark_physical_off.assert_not_called()
+    manager.notify_knx_external_brightness.assert_not_called()
 
 
 def test_should_drop_brightness_when_guarded():

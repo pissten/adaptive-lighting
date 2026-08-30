@@ -1,4 +1,4 @@
-"""KNX bus hooks so physical off/on is handled on the telegram, not the HA state.
+"""KNX bus hooks so physical off is handled on the telegram, not the HA state.
 
 Incoming GroupValueWrite/Response OFF on a light's switch/state address marks the
 light as physically off immediately (before HA entity state_changed). Outgoing
@@ -6,9 +6,9 @@ brightness/ON telegrams for a guarded light are dropped in the xknx outgoing
 queue so an already-started Adaptive Lighting ``light.turn_on`` cannot blink
 the fixture back on.
 
-Incoming ON and brightness writes (PIR, wall button) start adaptation immediately
-using Adaptive Lighting's currently calculated values, without waiting for the
-interval.
+Incoming ON only clears that guard. Incoming brightness while the light is already
+on is reported so Adaptive Lighting can pause (scene/dimmer), instead of
+overwriting the value.
 """
 
 from __future__ import annotations
@@ -80,17 +80,21 @@ def payload_is_brightness(payload: Any) -> bool:
     return payload_is_binary_off(payload) is None
 
 
-def payload_brightness_is_zero(payload: Any) -> bool:
-    """Return whether a brightness payload is 0% (treated as off)."""
+def payload_brightness_raw(payload: Any) -> int | None:
+    """Return a 0-255 brightness from a dimming payload, or None."""
+    if not payload_is_brightness(payload):
+        return None
     value = getattr(payload, "value", None)
     if value is None:
-        return False
+        return None
     raw = getattr(value, "value", value)
     if isinstance(raw, (bytes, bytearray, tuple, list)):
-        raw = raw[0] if raw else 0
+        if not raw:
+            return None
+        raw = raw[0]
     if isinstance(raw, int):
-        return raw == 0
-    return False
+        return raw
+    return None
 
 
 def _ga_strings(group_address: Any) -> list[str]:
@@ -308,32 +312,24 @@ class KnxPhysicalOffHook:
                         dest,
                         light,
                     )
-                    self.manager.notify_knx_physical_on(light)
+                    self.manager.clear_physical_off(light)
                 return
 
         brightness_lights = self._brightness_listen.get(dest)
         if brightness_lights and payload_is_brightness(payload):
-            if payload_brightness_is_zero(payload):
-                for light in brightness_lights:
-                    if light not in self.manager.lights:
-                        continue
-                    _LOGGER.debug(
-                        "physical_off_guard: incoming KNX brightness 0 on %s "
-                        "for '%s'",
-                        dest,
-                        light,
-                    )
-                    self.manager.mark_physical_off(light)
+            brightness = payload_brightness_raw(payload)
+            if brightness is None or brightness == 0:
                 return
             for light in brightness_lights:
                 if light not in self.manager.lights:
                     continue
                 _LOGGER.debug(
-                    "physical_off_guard: incoming KNX brightness on %s for '%s'",
+                    "physical_off_guard: incoming KNX brightness %s on %s for '%s'",
+                    brightness,
                     dest,
                     light,
                 )
-                self.manager.notify_knx_brightness(light)
+                self.manager.notify_knx_external_brightness(light, brightness)
 
     async def _process_outgoing(self, telegram: Any) -> None:
         if self._should_drop(telegram):
