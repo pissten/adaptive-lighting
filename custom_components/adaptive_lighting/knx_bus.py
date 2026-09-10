@@ -6,9 +6,10 @@ brightness/ON telegrams for a guarded light are dropped in the xknx outgoing
 queue so an already-started Adaptive Lighting ``light.turn_on`` cannot blink
 the fixture back on.
 
-Incoming ON only clears that guard. Incoming brightness while the light is already
-on is reported so Adaptive Lighting can pause (scene/dimmer), instead of
-overwriting the value.
+Incoming ON clears that guard and starts a short grace window so a following
+PIR brightness write is not treated as a scene. Incoming brightness while the
+light is already on, without a recent ON, is reported so Adaptive Lighting can
+pause (scene/dimmer).
 """
 
 from __future__ import annotations
@@ -312,7 +313,7 @@ class KnxPhysicalOffHook:
                         dest,
                         light,
                     )
-                    self.manager.clear_physical_off(light)
+                    self.manager.notify_knx_switch_on(light)
                 return
 
         brightness_lights = self._brightness_listen.get(dest)

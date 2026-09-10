@@ -138,6 +138,7 @@ from .const import (
     ICON_MAIN,
     ICON_SLEEP,
     KNX_BRIGHTNESS_ECHO_SLACK,
+    KNX_ON_BRIGHTNESS_GRACE,
     PHYSICAL_ON_CONFIRM_DELAY,
     SERVICE_APPLY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
@@ -1774,6 +1775,9 @@ class AdaptiveLightingManager:
         # Lights turned off (physical or HA). Interval must not turn them back on
         # until a confirmed turn-on (HA service or stable physical on).
         self.physical_off_at: dict[str, datetime.datetime] = {}
+        # Recent KNX ON / brightness-manual timestamps for PIR vs scene.
+        self._knx_on_at: dict[str, datetime.datetime] = {}
+        self._knx_brightness_manual_at: dict[str, datetime.datetime] = {}
         # Keep 'asyncio.sleep' tasks that can be cancelled by 'light.turn_on' events
         self.sleep_tasks: dict[str, asyncio.Task[None]] = {}
         # Locks that prevent light adjusting when waiting for a light to 'turn_off'
@@ -2436,6 +2440,8 @@ class AdaptiveLightingManager:
         if not self._any_switch_guarding(light):
             return
         self._setup_knx_hook()
+        self._knx_on_at.pop(light, None)
+        self._knx_brightness_manual_at.pop(light, None)
         self.physical_off_at[light] = dt_util.utcnow()
         self.cancel_ongoing_adaptation_calls(light)
         _LOGGER.debug(
@@ -2497,9 +2503,42 @@ class AdaptiveLightingManager:
             for switch in self._switches_for_light(light)
         )
 
+    def notify_knx_switch_on(self, light: str) -> None:
+        """Record a KNX ON so a following PIR brightness is not treated as a scene."""
+        self.clear_physical_off(light)
+        now = dt_util.utcnow()
+        self._knx_on_at[light] = now
+        marked = self._knx_brightness_manual_at.get(light)
+        if (
+            marked is not None
+            and (now - marked).total_seconds() <= KNX_ON_BRIGHTNESS_GRACE
+        ):
+            _LOGGER.debug(
+                "physical_off_guard: KNX ON for '%s' followed brightness, "
+                "clearing false manual pause (PIR retrigger)",
+                light,
+            )
+            self.manual_control[light] = LightControlAttributes.NONE
+            self._knx_brightness_manual_at.pop(light, None)
+
+    def _is_recent_knx_on(self, light: str) -> bool:
+        started = self._knx_on_at.get(light)
+        if started is None:
+            return False
+        return (dt_util.utcnow() - started).total_seconds() <= KNX_ON_BRIGHTNESS_GRACE
+
     def notify_knx_external_brightness(self, light: str, brightness: int) -> None:
         """Pause adaptation when KNX sets brightness on a light that is already on."""
         if not is_on(self.hass, light):
+            return
+        if self._is_recent_knx_on(light):
+            _LOGGER.debug(
+                "physical_off_guard: ignoring KNX brightness %s on '%s' "
+                "(PIR/button ON within %.1fs)",
+                brightness,
+                light,
+                KNX_ON_BRIGHTNESS_GRACE,
+            )
             return
         switches = [
             switch
@@ -2525,6 +2564,7 @@ class AdaptiveLightingManager:
             last_brightness,
         )
         self.add_manual_control_attributes(light, LightControlAttributes.BRIGHTNESS)
+        self._knx_brightness_manual_at[light] = dt_util.utcnow()
         self.cancel_ongoing_adaptation_calls(light)
         context = self.create_context("knx_external")
         for switch in switches:

@@ -81,7 +81,7 @@ def test_incoming_off_marks_physical_off():
 
 
 def test_incoming_on_clears_physical_off_without_adapting():
-    """Incoming ON only clears the off-guard. It must not force-adapt."""
+    """Incoming ON notifies switch-on. It must not force-adapt."""
     manager = MagicMock()
     manager.lights = {"light.downlights_stue"}
     hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
@@ -95,8 +95,7 @@ def test_incoming_on_clears_physical_off_without_adapting():
         ),
     )
     manager.mark_physical_off.assert_not_called()
-    manager.clear_physical_off.assert_called_once_with("light.downlights_stue")
-    assert not manager.notify_knx_physical_on.called
+    manager.notify_knx_switch_on.assert_called_once_with("light.downlights_stue")
     assert not manager.notify_knx_external_brightness.called
 
 

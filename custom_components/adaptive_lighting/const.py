@@ -314,6 +314,9 @@ TURNING_OFF_DELAY = 5
 PHYSICAL_ON_CONFIRM_DELAY = 2
 # Ignore DALI status echo rounding when comparing incoming brightness to last write.
 KNX_BRIGHTNESS_ECHO_SLACK = 2
+# PIR/button often sends ON then brightness (or the reverse). Do not treat that
+# brightness as a scene/manual pause.
+KNX_ON_BRIGHTNESS_GRACE = 0.4
 
 DOCS_MANUAL_CONTROL = {
     CONF_ENTITY_ID: "The `entity_id` of the switch in which to (un)mark the "
