@@ -106,6 +106,7 @@ from .const import (
     CONF_INITIAL_TRANSITION,
     CONF_INTERCEPT,
     CONF_INTERVAL,
+    CONF_KNX_PAUSE_ADDRESSES,
     CONF_LIGHTS,
     CONF_MANUAL_CONTROL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
@@ -997,6 +998,11 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         )
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
         self._physical_off_guard = data[CONF_PHYSICAL_OFF_GUARD]
+        self._knx_pause_addresses = [
+            str(address).strip()
+            for address in data.get(CONF_KNX_PAUSE_ADDRESSES, [])
+            if str(address).strip()
+        ]
         self._adapt_only_on_bare_turn_on = data[CONF_ADAPT_ONLY_ON_BARE_TURN_ON]
         self._manual_control_on_external_turn_on = data[
             CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON
@@ -1018,6 +1024,8 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             self._multi_light_intercept = False
         self._expand_light_groups_flag = data[CONF_EXPAND_LIGHT_GROUPS]
         self._expand_light_groups()  # updates manual control timers
+        if knx_hook := getattr(self.manager, "_knx_hook", None):
+            knx_hook.invalidate_map()
         observer = get_astral_observer(self.hass)
 
         self._sun_light_settings = SunLightSettings(
@@ -1769,6 +1777,16 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
         if self._removed or entity_id not in self.lights:
             return
 
+        if self.manager.is_knx_scene_paused(entity_id):
+            _LOGGER.debug(
+                "%s: Skipping adapt after off→on for '%s' because a KNX scene "
+                "paused adaptation, context.id='%s'",
+                self._name,
+                entity_id,
+                event.context.id,
+            )
+            return
+
         await self._update_attrs_and_maybe_adapt_lights(
             context=self.create_context("light_event", parent=event.context),
             lights=[entity_id],
@@ -1928,6 +1946,8 @@ class AdaptiveLightingManager:
         # Recent KNX ON / brightness-manual timestamps for PIR vs scene.
         self._knx_on_at: dict[str, datetime.datetime] = {}
         self._knx_brightness_manual_at: dict[str, datetime.datetime] = {}
+        # Lights paused by a KNX scene-group write; ON must not clear this.
+        self._knx_scene_paused: set[str] = set()
         # Keep 'asyncio.sleep' tasks that can be cancelled by 'light.turn_on' events
         self.sleep_tasks: dict[str, asyncio.Task[None]] = {}
         # Locks that prevent light adjusting when waiting for a light to 'turn_off'
@@ -2703,6 +2723,7 @@ class AdaptiveLightingManager:
                 self.pending_manual_control_state.pop(light, None)
                 if timer := self.auto_reset_manual_control_timers.pop(light, None):
                     timer.cancel()
+                self._knx_scene_paused.discard(light)
             self.our_last_state_on_change.pop(light, None)
             self.last_service_data.pop(light, None)
             self.cancel_ongoing_adaptation_calls(light)
@@ -2735,6 +2756,7 @@ class AdaptiveLightingManager:
                 self._knx_brightness_manual_at,
             ):
                 records.pop(light, None)
+            self._knx_scene_paused.discard(light)
 
     def mark_physical_off(self, light: str) -> None:
         """Remember that a light was turned off so interval updates cannot revive it."""
@@ -2809,6 +2831,12 @@ class AdaptiveLightingManager:
         self.clear_physical_off(light)
         now = dt_util.utcnow()
         self._knx_on_at[light] = now
+        if light in self._knx_scene_paused:
+            _LOGGER.debug(
+                "physical_off_guard: keeping KNX scene pause on '%s' after ON",
+                light,
+            )
+            return
         marked = self._knx_brightness_manual_at.get(light)
         if (
             marked is not None
@@ -2826,6 +2854,48 @@ class AdaptiveLightingManager:
                 timer.cancel()
             self._knx_brightness_manual_at.pop(light, None)
             self._schedule_manual_control_state_update(light)
+
+    def knx_pause_address_map(self) -> dict[str, list[str]]:
+        """Map configured scene/pause group addresses to lights of on switches."""
+        mapping: dict[str, list[str]] = {}
+        domain_data = self.hass.data.get(DOMAIN, {})
+        for entry in domain_data.values():
+            if not isinstance(entry, dict) or SWITCH_DOMAIN not in entry:
+                continue
+            switch = entry[SWITCH_DOMAIN]
+            if not getattr(switch, "is_on", False):
+                continue
+            for address in getattr(switch, "_knx_pause_addresses", []) or []:
+                lights = mapping.setdefault(str(address), [])
+                for light in getattr(switch, "lights", []) or []:
+                    if light not in lights:
+                        lights.append(light)
+        return mapping
+
+    def is_knx_scene_paused(self, light: str) -> bool:
+        """Return whether a KNX scene write paused this light."""
+        return light in self._knx_scene_paused
+
+    def notify_knx_scene_pause(self, lights: list[str]) -> None:
+        """Pause adaptation for lights after a KNX scene-group write."""
+        context = self.create_context("knx_scene")
+        for light in lights:
+            if light not in self.lights:
+                continue
+            switches = [
+                switch for switch in self._switches_for_light(light) if switch.is_on
+            ]
+            if not switches:
+                continue
+            self._knx_scene_paused.add(light)
+            _LOGGER.debug(
+                "physical_off_guard: KNX scene pause for '%s'",
+                light,
+            )
+            self.add_manual_control_attributes(light, LightControlAttributes.ALL)
+            self.cancel_ongoing_adaptation_calls(light)
+            for switch in switches:
+                switch.fire_manual_control_event(light, context)
 
     def _is_recent_knx_on(self, light: str) -> bool:
         started = self._knx_on_at.get(light)

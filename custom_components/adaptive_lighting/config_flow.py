@@ -7,10 +7,16 @@ import voluptuous as vol
 from homeassistant import config_entries, data_entry_flow
 from homeassistant.const import CONF_NAME
 from homeassistant.core import callback
-from homeassistant.helpers.selector import EntitySelector, EntitySelectorConfig
+from homeassistant.helpers.selector import (
+    EntitySelector,
+    EntitySelectorConfig,
+    TextSelector,
+    TextSelectorConfig,
+)
 
 from .const import (  # pylint: disable=unused-import
     BASIC_OPTIONS,
+    CONF_KNX_PAUSE_ADDRESSES,
     CONF_LIGHTS,
     DOMAIN,
     EXTRA_VALIDATION,
@@ -176,6 +182,9 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
                     domain="light",
                     multiple=True,
                 ),
+            ),
+            CONF_KNX_PAUSE_ADDRESSES: TextSelector(
+                TextSelectorConfig(multiple=True),
             ),
         }
 

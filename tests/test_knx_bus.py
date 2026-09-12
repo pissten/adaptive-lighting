@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 from homeassistant.components.adaptive_lighting.knx_bus import (
     KnxPhysicalOffHook,
+    is_group_write,
     is_group_write_or_response,
     payload_brightness_raw,
     payload_is_binary_off,
@@ -24,6 +25,13 @@ class GroupValueRead:
     """Stand-in for xknx.telegram.apci.GroupValueRead."""
 
     value = None
+
+
+class GroupValueResponse:
+    """Stand-in for xknx.telegram.apci.GroupValueResponse."""
+
+    def __init__(self, value):
+        self.value = value
 
 
 class DPTBinary:
@@ -213,3 +221,49 @@ def test_should_not_drop_when_not_guarded():
         payload=GroupValueWrite(DPTArray((17,))),
     )
     assert hook._should_drop(telegram) is False
+
+
+def test_is_group_write_excludes_response():
+    """Scene pause must not fire on status reads/responses."""
+    assert is_group_write(GroupValueWrite(DPTArray((1,))))
+    assert not is_group_write(GroupValueResponse(DPTArray((1,))))
+    assert not is_group_write(GroupValueRead())
+
+
+def test_incoming_scene_write_pauses():
+    """A GroupValueWrite on a pause address pauses the mapped lights."""
+    manager = MagicMock()
+    manager.lights = {"light.downlights_bad"}
+    manager.knx_pause_address_map.return_value = {
+        "1/4/21": ["light.downlights_bad"],
+    }
+    hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
+    hook._map_key = frozenset(manager.lights)
+
+    hook._on_incoming(
+        SimpleNamespace(
+            destination_address="1/4/21",
+            payload=GroupValueWrite(DPTArray((1,))),
+        ),
+    )
+    manager.notify_knx_scene_pause.assert_called_once_with(["light.downlights_bad"])
+    manager.mark_physical_off.assert_not_called()
+
+
+def test_incoming_scene_response_does_not_pause():
+    """A GroupValueResponse on a pause address is a poll, not a scene."""
+    manager = MagicMock()
+    manager.lights = {"light.downlights_bad"}
+    manager.knx_pause_address_map.return_value = {
+        "1/4/21": ["light.downlights_bad"],
+    }
+    hook = KnxPhysicalOffHook(hass=MagicMock(), manager=manager)
+    hook._map_key = frozenset(manager.lights)
+
+    hook._on_incoming(
+        SimpleNamespace(
+            destination_address="1/4/21",
+            payload=GroupValueResponse(DPTArray((1,))),
+        ),
+    )
+    manager.notify_knx_scene_pause.assert_not_called()

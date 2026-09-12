@@ -51,6 +51,16 @@ CONF_PHYSICAL_OFF_GUARD, DEFAULT_PHYSICAL_OFF_GUARD = (
     "physical_off_guard",
     True,
 )
+
+CONF_KNX_PAUSE_ADDRESSES, DEFAULT_KNX_PAUSE_ADDRESSES = (
+    "knx_pause_addresses",
+    [],
+)
+DOCS[CONF_KNX_PAUSE_ADDRESSES] = (
+    "KNX group addresses that pause adaptation for this instance when an "
+    "incoming *write* is seen (scenes, not status reads). Example: `1/4/21`. "
+    "PIR on/off on the light addresses is unchanged. 🎭"
+)
 DOCS[CONF_PHYSICAL_OFF_GUARD] = (
     "After a light turns off (including physical KNX/DALI off), never send "
     "`light.turn_on` until a confirmed turn-on. Incoming KNX off telegrams "
@@ -447,6 +457,11 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     ),
     (CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES, bool),
     (CONF_PHYSICAL_OFF_GUARD, DEFAULT_PHYSICAL_OFF_GUARD, bool),
+    (
+        CONF_KNX_PAUSE_ADDRESSES,
+        DEFAULT_KNX_PAUSE_ADDRESSES,
+        vol.All(cv.ensure_list, [cv.string]),  # type: ignore[arg-type]
+    ),
     (
         CONF_AUTORESET_CONTROL,
         DEFAULT_AUTORESET_CONTROL,

@@ -49,6 +49,7 @@
               "take_over_control": "'take_over_control': dersom en annen tjeneste enn adaptiv belysning skrur lysene av eller på, vil automatisk adaptering av lyset stoppes inntil lyset (eller den tilhørende bryteren for adaptiv belysning) blir slått av - og på igjen",
               "detect_non_ha_changes": "'detect_non_ha_changes': registrerer alle endringer i lysstyrke over 10% med opprinnelse utenfor Home Assistant - krever at 'take_over_control' er aktivert (OBS: tilkaller 'homeassistant.update_entity' ved hvert 'interval'!)",
               "physical_off_guard": "physical_off_guard: Etter at et lys slås av (også fysisk via KNX/DALI) sendes aldri `light.turn_on` før en bekreftet tenning. Innkommende KNX-av-telegrammer stopper tilpasning med en gang og blokkerer etterfølgende lysstyrke-skriving. Innkommende KNX-lysstyrke mens lyset er på behandles som scenario/dimmer og pauser tilpasning. 🛡️",
+              "knx_pause_addresses": "knx_pause_addresses: KNX-gruppeadresser som pauser denne instansen ved innkommende write (scenarier). Statusavlesning ignoreres. PIR på lysadressene er uendret. 🎭",
               "only_once": "'only_once': anvend innstillingene for adaptiv belysning kun når lysene skrus av eller på",
               "adapt_only_on_bare_turn_on": "adapt_only_on_bare_on: Når lysene skrues på. Hvis satt til \"sann\", AL vil bare  hvis \"light.turn_on\" er aktivert uten spesifisert farge og styrke.  Dette f.eks. forhindrer aktivering når en scene aktiveres. Hvis \"false\", AL  vil aktivere uansett om farge og stryke er satt av i opprinnelig \"service_data\". Trenger \"take_over_control\" er aktivert. ",
               "separate_turn_on_commands": "'separate_turn_on_commands': separer kommandone i 'light.turn_on' for hver attributt (farge, lysstyrke, osv.). Dette kan være nødvendig for enkelte typer lys / lyskilder",
@@ -163,6 +164,9 @@
         },
         "physical_off_guard": {
           "description": "Etter at et lys slås av (også fysisk via KNX/DALI) sendes aldri `light.turn_on` før en bekreftet tenning. Innkommende KNX-lysstyrke mens lyset er på behandles som scenario/dimmer og pauser tilpasning."
+        },
+        "knx_pause_addresses": {
+          "description": "KNX-gruppeadresser som pauser denne instansen ved innkommende write (scenarier). Statusavlesning ignoreres."
         },
         "autoreset_control_seconds": {
           "description": "Automatisk reset manuell kontroll etter et gitt antall sekunder. Sett til 0 for å skru av."

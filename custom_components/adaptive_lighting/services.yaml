@@ -250,6 +250,14 @@ change_switch_settings:
       example: true
       selector:
         boolean: null
+    knx_pause_addresses:
+      description: KNX group addresses that pause this instance on an incoming write (scenes). Status reads/responses are ignored. PIR on the light addresses is unchanged.
+      required: false
+      example:
+        - 1/4/21
+      selector:
+        text:
+          multiple: true
     manual_control_on_external_turn_on:
       description: Treat turn-ons without a matching Home Assistant `light.turn_on` context as manual control. Normal manual-control resets apply. Still allows `detect_non_ha_changes` for already-on lights. Needs `take_over_control` enabled. 🕵️
       required: false

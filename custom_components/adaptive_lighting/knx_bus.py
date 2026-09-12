@@ -9,7 +9,8 @@ the fixture back on.
 Incoming ON clears that guard and starts a short grace window so a following
 PIR brightness write is not treated as a scene. Incoming brightness while the
 light is already on, without a recent ON, is reported so Adaptive Lighting can
-pause (scene/dimmer).
+pause (scene/dimmer). Incoming *writes* on configured ``knx_pause_addresses``
+(scene group addresses) pause adaptation; status *responses* are ignored.
 """
 
 from __future__ import annotations
@@ -54,6 +55,11 @@ def telegram_destination(telegram: Any) -> str | None:
     if dest is None:
         return None
     return str(dest)
+
+
+def is_group_write(payload: Any) -> bool:
+    """Return whether the APCI payload is a GroupValueWrite (not a status read/response)."""
+    return type(payload).__name__ == "GroupValueWrite"
 
 
 def is_group_write_or_response(payload: Any) -> bool:
@@ -207,6 +213,7 @@ class KnxPhysicalOffHook:
         self._block: dict[str, list[str]] = {}
         self._switch_gas: set[str] = set()
         self._brightness_listen: dict[str, list[str]] = {}
+        self._pause_listen: dict[str, list[str]] = {}
         self._map_key: frozenset[str] | None = None
 
     @property
@@ -257,26 +264,36 @@ class KnxPhysicalOffHook:
         self._original_outgoing = None
         self._xknx = None
 
+    def invalidate_map(self) -> None:
+        """Force address maps to rebuild on the next telegram."""
+        self._map_key = None
+
     def refresh_map(self) -> None:
         """Rebuild group-address maps when the managed light set changes."""
         key = frozenset(self.manager.lights)
-        if key == self._map_key:
-            return
-        (
-            self._off_listen,
-            self._block,
-            self._switch_gas,
-            self._brightness_listen,
-        ) = collect_light_addresses(
-            self.hass,
-            self.manager.lights,
-        )
-        self._map_key = key
-        if self._off_listen:
-            _LOGGER.debug(
-                "physical_off_guard: KNX off-listen addresses %s",
+        if key != self._map_key:
+            (
                 self._off_listen,
+                self._block,
+                self._switch_gas,
+                self._brightness_listen,
+            ) = collect_light_addresses(
+                self.hass,
+                self.manager.lights,
             )
+            self._map_key = key
+            if self._off_listen:
+                _LOGGER.debug(
+                    "physical_off_guard: KNX off-listen addresses %s",
+                    self._off_listen,
+                )
+        pause = {}
+        getter = getattr(self.manager, "knx_pause_address_map", None)
+        if callable(getter):
+            result = getter()
+            if isinstance(result, dict):
+                pause = result
+        self._pause_listen = pause
 
     def _on_incoming(self, telegram: Any) -> None:
         """Handle incoming OFF/ON/brightness before HA entity state_changed."""
@@ -288,6 +305,18 @@ class KnxPhysicalOffHook:
         self.refresh_map()
         payload = getattr(telegram, "payload", None)
         if not is_group_write_or_response(payload):
+            return
+
+        pause_lights = self._pause_listen.get(dest)
+        if pause_lights and is_group_write(payload):
+            lights = [light for light in pause_lights if light in self.manager.lights]
+            if lights:
+                _LOGGER.debug(
+                    "physical_off_guard: incoming KNX scene write on %s for %s",
+                    dest,
+                    lights,
+                )
+                self.manager.notify_knx_scene_pause(lights)
             return
 
         switch_lights = self._off_listen.get(dest)
