@@ -108,6 +108,7 @@ from .const import (
     CONF_INTERVAL,
     CONF_KNX_PAUSE_ADDRESSES,
     CONF_LIGHTS,
+    CONF_MANUAL_BRIGHTNESS_THRESHOLD_PCT,
     CONF_MANUAL_CONTROL,
     CONF_MANUAL_CONTROL_ON_EXTERNAL_TURN_ON,
     CONF_MAX_BRIGHTNESS,
@@ -146,8 +147,8 @@ from .const import (
     ICON_COLOR_TEMP,
     ICON_MAIN,
     ICON_SLEEP,
-    KNX_BRIGHTNESS_ECHO_SLACK,
     KNX_ON_BRIGHTNESS_GRACE,
+    brightness_change_steps,
     PHYSICAL_ON_CONFIRM_DELAY,
     SERVICE_CHANGE_SWITCH_SETTINGS,
     SLEEP_MODE_SWITCH,
@@ -808,6 +809,7 @@ def _attributes_have_changed(
     old_attributes: dict[str, Any],
     new_attributes: dict[str, Any],
     context: Context,
+    brightness_change: int = BRIGHTNESS_CHANGE,
 ) -> LightControlAttributes:
     # 2023-11-19: HA core no longer removes light domain attributes when off
     # so we must protect for `None` here
@@ -835,7 +837,7 @@ def _attributes_have_changed(
     if old_attributes.get(ATTR_BRIGHTNESS) and new_attributes.get(ATTR_BRIGHTNESS):
         last_brightness = old_attributes[ATTR_BRIGHTNESS]
         current_brightness = new_attributes[ATTR_BRIGHTNESS]
-        if abs(current_brightness - last_brightness) > BRIGHTNESS_CHANGE:
+        if abs(current_brightness - last_brightness) > brightness_change:
             _LOGGER.debug(
                 "Brightness of '%s' significantly changed from %s to %s with"
                 " context.id='%s'",
@@ -997,6 +999,9 @@ class AdaptiveSwitch(SwitchEntity, RestoreEntity):
             data[CONF_TAKE_OVER_CONTROL_MODE],
         )
         self._detect_non_ha_changes = data[CONF_DETECT_NON_HA_CHANGES]
+        self._manual_brightness_change = brightness_change_steps(
+            data[CONF_MANUAL_BRIGHTNESS_THRESHOLD_PCT],
+        )
         self._physical_off_guard = data[CONF_PHYSICAL_OFF_GUARD]
         self._knx_pause_addresses = [
             str(address).strip()
@@ -1943,9 +1948,8 @@ class AdaptiveLightingManager:
         # Lights turned off (physical or HA). Interval must not turn them back on
         # until a confirmed turn-on (HA service or stable physical on).
         self.physical_off_at: dict[str, datetime.datetime] = {}
-        # Recent KNX ON / brightness-manual timestamps for PIR vs scene.
+        # Recent KNX ON timestamps so the brightness bundled with ON is not a scene.
         self._knx_on_at: dict[str, datetime.datetime] = {}
-        self._knx_brightness_manual_at: dict[str, datetime.datetime] = {}
         # Lights paused by a KNX scene-group write; ON must not clear this.
         self._knx_scene_paused: set[str] = set()
         # Keep 'asyncio.sleep' tasks that can be cancelled by 'light.turn_on' events
@@ -2753,7 +2757,6 @@ class AdaptiveLightingManager:
                 self.adaptation_tasks_color,
                 self.physical_off_at,
                 self._knx_on_at,
-                self._knx_brightness_manual_at,
             ):
                 records.pop(light, None)
             self._knx_scene_paused.discard(light)
@@ -2764,7 +2767,6 @@ class AdaptiveLightingManager:
             return
         self._setup_knx_hook()
         self._knx_on_at.pop(light, None)
-        self._knx_brightness_manual_at.pop(light, None)
         self.physical_off_at[light] = dt_util.utcnow()
         self.cancel_ongoing_adaptation_calls(light)
         _LOGGER.debug(
@@ -2836,24 +2838,6 @@ class AdaptiveLightingManager:
                 "physical_off_guard: keeping KNX scene pause on '%s' after ON",
                 light,
             )
-            return
-        marked = self._knx_brightness_manual_at.get(light)
-        if (
-            marked is not None
-            and (now - marked).total_seconds() <= KNX_ON_BRIGHTNESS_GRACE
-        ):
-            _LOGGER.debug(
-                "physical_off_guard: KNX ON for '%s' followed brightness, "
-                "clearing false manual pause (PIR retrigger)",
-                light,
-            )
-            self.manual_control[light] = LightControlAttributes.NONE
-            self.last_manual_control_state.pop(light, None)
-            self.pending_manual_control_state.pop(light, None)
-            if timer := self.auto_reset_manual_control_timers.pop(light, None):
-                timer.cancel()
-            self._knx_brightness_manual_at.pop(light, None)
-            self._schedule_manual_control_state_update(light)
 
     def knx_pause_address_map(self) -> dict[str, list[str]]:
         """Map configured scene/pause group addresses to lights of on switches."""
@@ -2897,6 +2881,17 @@ class AdaptiveLightingManager:
             for switch in switches:
                 switch.fire_manual_control_event(light, context)
 
+    def _manual_brightness_limit(self, light: str) -> int:
+        """Step threshold for treating a KNX brightness as manual control."""
+        limits = [
+            switch._manual_brightness_change
+            for switch in self._switches_for_light(light)
+            if switch.is_on
+            and switch._take_over_control
+            and switch._detect_non_ha_changes
+        ]
+        return min(limits) if limits else BRIGHTNESS_CHANGE
+
     def _is_recent_knx_on(self, light: str) -> bool:
         started = self._knx_on_at.get(light)
         if started is None:
@@ -2927,20 +2922,20 @@ class AdaptiveLightingManager:
             return
         last = self.last_service_data.get(light, {})
         last_brightness = last.get(ATTR_BRIGHTNESS)
-        if (
-            last_brightness is not None
-            and abs(int(last_brightness) - brightness) <= KNX_BRIGHTNESS_ECHO_SLACK
-        ):
+        if last_brightness is None:
+            return
+        limit = self._manual_brightness_limit(light)
+        if abs(int(last_brightness) - brightness) <= limit:
             return
         _LOGGER.debug(
             "physical_off_guard: KNX brightness %s on '%s' differs from last "
-            "Adaptive Lighting write %s, marking as manual",
+            "Adaptive Lighting write %s by more than %s steps, marking as manual",
             brightness,
             light,
             last_brightness,
+            limit,
         )
         self.add_manual_control_attributes(light, LightControlAttributes.BRIGHTNESS)
-        self._knx_brightness_manual_at[light] = dt_util.utcnow()
         self.cancel_ongoing_adaptation_calls(light)
         context = self.create_context("knx_external")
         for switch in switches:
@@ -3297,6 +3292,7 @@ class AdaptiveLightingManager:
                 new_attributes=refreshed_state.attributes,
                 light=light,
                 context=context,
+                brightness_change=switch._manual_brightness_change,
             )
         if changed_attributes:
             self.update_manual_control_state(

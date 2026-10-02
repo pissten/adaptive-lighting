@@ -38,6 +38,17 @@ CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES = (
     "detect_non_ha_changes",
     False,
 )
+CONF_MANUAL_BRIGHTNESS_THRESHOLD_PCT, DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD_PCT = (
+    "manual_brightness_threshold_pct",
+    10,
+)
+DOCS[CONF_MANUAL_BRIGHTNESS_THRESHOLD_PCT] = (
+    "How far brightness may drift from the last Adaptive Lighting value before "
+    "it counts as manual control, in percent of the 0–255 scale. "
+    "10% is 25 steps (the original threshold). The sun curve moves about "
+    "1 step per minute, so 5% (12 steps) still ignores the curve and catches "
+    "a night scene. A real off, then on, clears manual control. 🎚️"
+)
 DOCS[CONF_DETECT_NON_HA_CHANGES] = (
     "Detects and halts adaptations for non-`light.turn_on` state changes. "
     "Needs `take_over_control` enabled. 🕵️ "
@@ -389,6 +400,15 @@ def int_between(min_int: int, max_int: int) -> vol.All:
     return vol.All(vol.Coerce(int), vol.Range(min=min_int, max=max_int))
 
 
+def brightness_change_steps(percent: int) -> int:
+    """Convert a percent of the 0–255 scale into a step threshold.
+
+    10% is 25 steps, matching the original hardcoded brightness threshold.
+    A change must be greater than this value to count as manual control.
+    """
+    return int(255 * int(percent) / 100)
+
+
 VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
     (CONF_LIGHTS, DEFAULT_LIGHTS, cv.entity_ids),  # type: ignore[arg-type]
     (CONF_INTERVAL, DEFAULT_INTERVAL, cv.positive_int),
@@ -456,6 +476,11 @@ VALIDATION_TUPLES: list[tuple[str, Any, Any]] = [
         ),
     ),
     (CONF_DETECT_NON_HA_CHANGES, DEFAULT_DETECT_NON_HA_CHANGES, bool),
+    (
+        CONF_MANUAL_BRIGHTNESS_THRESHOLD_PCT,
+        DEFAULT_MANUAL_BRIGHTNESS_THRESHOLD_PCT,
+        int_between(1, 50),
+    ),
     (CONF_PHYSICAL_OFF_GUARD, DEFAULT_PHYSICAL_OFF_GUARD, bool),
     (
         CONF_KNX_PAUSE_ADDRESSES,

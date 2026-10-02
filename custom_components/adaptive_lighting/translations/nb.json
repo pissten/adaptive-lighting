@@ -48,6 +48,7 @@
               "sunset_offset": "'sunset_offset': hvor lenge før (-) eller etter (+) tidspunktet solen går ned (lokalt) skal defineres som solnedgang (i sekunder)",
               "take_over_control": "'take_over_control': dersom en annen tjeneste enn adaptiv belysning skrur lysene av eller på, vil automatisk adaptering av lyset stoppes inntil lyset (eller den tilhørende bryteren for adaptiv belysning) blir slått av - og på igjen",
               "detect_non_ha_changes": "'detect_non_ha_changes': registrerer alle endringer i lysstyrke over 10% med opprinnelse utenfor Home Assistant - krever at 'take_over_control' er aktivert (OBS: tilkaller 'homeassistant.update_entity' ved hvert 'interval'!)",
+              "manual_brightness_threshold_pct": "manual_brightness_threshold_pct: Hvor langt lysstyrken kan ligge fra siste Adaptive Lighting-verdi, i prosent av 0–255, før det regnes som manuell kontroll. 10 er original terskel (25 trinn). 5 ignorerer den langsomme solkurven og fanger et nattscene. Ekte av, deretter på, nullstiller manuell kontroll.",
               "physical_off_guard": "physical_off_guard: Etter at et lys slås av (også fysisk via KNX/DALI) sendes aldri `light.turn_on` før en bekreftet tenning. Innkommende KNX-av-telegrammer stopper tilpasning med en gang og blokkerer etterfølgende lysstyrke-skriving. Innkommende KNX-lysstyrke mens lyset er på behandles som scenario/dimmer og pauser tilpasning. 🛡️",
               "knx_pause_addresses": "knx_pause_addresses: KNX-gruppeadresser som pauser denne instansen ved innkommende write (scenarier). Statusavlesning ignoreres. PIR på lysadressene er uendret. 🎭",
               "only_once": "'only_once': anvend innstillingene for adaptiv belysning kun når lysene skrus av eller på",
@@ -161,6 +162,9 @@
         },
         "detect_non_ha_changes": {
           "description": "Detekterer og stopper tilpasningen for ikke-`light.turn_on` tilstander . Trenger  `take_over_control` aktivert. Advarsel: Noen lys kan gi falske signal om  'on' tilstand, som kan medføre at lysene  skrur seg på av seg selv. Skru av denne funksjonen om dette inntreffer."
+        },
+        "manual_brightness_threshold_pct": {
+          "description": "Hvor langt lysstyrken kan ligge fra siste Adaptive Lighting-verdi, i prosent av 0–255, før det regnes som manuell kontroll. 10 er original terskel (25 trinn). 5 ignorerer den langsomme solkurven og fanger et nattscene. Ekte av, deretter på, nullstiller manuell kontroll."
         },
         "physical_off_guard": {
           "description": "Etter at et lys slås av (også fysisk via KNX/DALI) sendes aldri `light.turn_on` før en bekreftet tenning. Innkommende KNX-lysstyrke mens lyset er på behandles som scenario/dimmer og pauser tilpasning."

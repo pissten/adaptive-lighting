@@ -68,6 +68,7 @@
               "take_over_control": "take_over_control: Pause adaptation of individual lights and hand over (manual) control to other sources that issue `light.turn_on` calls for lights that are on. 🔒",
               "take_over_control_mode": "take_over_control_mode",
               "detect_non_ha_changes": "detect_non_ha_changes: Detects and halts adaptations for non-`light.turn_on` state changes. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
+              "manual_brightness_threshold_pct": "manual_brightness_threshold_pct: How far brightness may drift from the last Adaptive Lighting value, in percent of 0–255, before it counts as manual control. 10 is the original threshold (25 steps). 5 ignores the slow sun curve and catches a night scene. A real off, then on, clears manual control. 🎚️",
               "physical_off_guard": "physical_off_guard: After a light turns off (including physical KNX/DALI off), never send `light.turn_on` until a confirmed turn-on. Incoming KNX off telegrams stop adaptation immediately and block follow-up brightness writes. Incoming KNX brightness while a light is on is treated as a scene/dimmer and pauses adaptation. 🛡️",
               "knx_pause_addresses": "knx_pause_addresses: KNX group addresses that pause this instance on an incoming write (scenes). Status reads/responses are ignored. PIR on the light addresses is unchanged. 🎭",
               "autoreset_control_seconds": "autoreset_control_seconds",
@@ -278,6 +279,10 @@
         "detect_non_ha_changes": {
           "description": "Detects and halts adaptations for non-`light.turn_on` state changes. Needs `take_over_control` enabled. 🕵️ Caution: ⚠️ Some lights might falsely indicate an 'on' state, which could result in lights turning on unexpectedly. Note that this calls `homeassistant.update_entity` every `interval`! Disable this feature if you encounter such issues.",
           "name": "detect_non_ha_changes"
+        },
+        "manual_brightness_threshold_pct": {
+          "description": "How far brightness may drift from the last Adaptive Lighting value, in percent of 0–255, before it counts as manual control. 10 is the original threshold (25 steps). 5 ignores the slow sun curve and catches a night scene. A real off, then on, clears manual control.",
+          "name": "manual_brightness_threshold_pct"
         },
         "physical_off_guard": {
           "description": "After a light turns off (including physical KNX/DALI off), never send `light.turn_on` until a confirmed turn-on. Incoming KNX off telegrams stop adaptation immediately. Incoming KNX brightness while a light is on is treated as a scene/dimmer and pauses adaptation.",

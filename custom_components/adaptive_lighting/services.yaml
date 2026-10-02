@@ -244,6 +244,15 @@ change_switch_settings:
       example: false
       selector:
         boolean: null
+    manual_brightness_threshold_pct:
+      description: How far brightness may drift from the last Adaptive Lighting value, in percent of 0–255, before it counts as manual control. 10 is the original threshold (25 steps). 5 ignores the slow sun curve and catches a night scene. A real off, then on, clears manual control.
+      required: false
+      example: 10
+      selector:
+        number:
+          min: 1
+          max: 50
+          mode: box
     physical_off_guard:
       description: After a light turns off (including physical KNX/DALI off), never send `light.turn_on` until a confirmed turn-on. A stable physical on still starts adaptation.
       required: false

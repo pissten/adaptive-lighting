@@ -2267,6 +2267,20 @@ def test_attributes_have_changed():
         new_attributes=attributes_1,
         **kwargs,
     )
+    near = dict(attributes_1)
+    near[ATTR_BRIGHTNESS] = attributes_1[ATTR_BRIGHTNESS] + 19
+    assert not _attributes_have_changed(
+        old_attributes=attributes_1,
+        new_attributes=near,
+        brightness_change=25,
+        **kwargs,
+    )
+    assert _attributes_have_changed(
+        old_attributes=attributes_1,
+        new_attributes=near,
+        brightness_change=12,
+        **kwargs,
+    )
     for key, value in attributes_2.items():
         attrs = dict(attributes_1)
         attrs[key] = value
