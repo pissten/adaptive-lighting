@@ -20,6 +20,26 @@ from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
 
+# Class-level registry for xknx versions where TelegramQueue uses __slots__
+# (which forbids per-instance assignment to process_telegram_outgoing).
+_CLASS_ORIGINAL_OUTGOING: dict[type, Any] = {}
+_SLOTTED_HOOKS: dict[int, list[KnxPhysicalOffHook]] = {}
+
+
+async def _dispatch_slotted_outgoing(queue_self: Any, telegram: Any) -> None:
+    hooks = _SLOTTED_HOOKS.get(id(queue_self))
+    if hooks:
+        for hook in list(hooks):
+            if hook._should_drop(telegram):
+                _LOGGER.debug(
+                    "physical_off_guard: dropping outgoing KNX telegram to %s",
+                    telegram_destination(telegram),
+                )
+                return
+    orig = _CLASS_ORIGINAL_OUTGOING.get(type(queue_self))
+    if orig is not None:
+        await orig(queue_self, telegram)
+
 KNX_DOMAIN = "knx"
 
 _ON_REMOTE_VALUE_ATTRS = (
@@ -209,6 +229,7 @@ class KnxPhysicalOffHook:
         self._xknx: Any | None = None
         self._cb: Any | None = None
         self._original_outgoing: Any | None = None
+        self._slotted_queue_cls: type | None = None
         self._off_listen: dict[str, list[str]] = {}
         self._block: dict[str, list[str]] = {}
         self._switch_gas: set[str] = set()
@@ -236,7 +257,19 @@ class KnxPhysicalOffHook:
             match_for_outgoing=False,
         )
         self._original_outgoing = queue.process_telegram_outgoing
-        queue.process_telegram_outgoing = self._process_outgoing
+        self._slotted_queue_cls = None
+        try:
+            queue.process_telegram_outgoing = self._process_outgoing
+        except AttributeError:
+            queue_cls = type(queue)
+            if queue_cls not in _CLASS_ORIGINAL_OUTGOING:
+                _CLASS_ORIGINAL_OUTGOING[queue_cls] = queue_cls.process_telegram_outgoing
+                queue_cls.process_telegram_outgoing = _dispatch_slotted_outgoing
+            hooks = _SLOTTED_HOOKS.setdefault(id(queue), [])
+            if self not in hooks:
+                hooks.append(self)
+            self._slotted_queue_cls = queue_cls
+            self._original_outgoing = _CLASS_ORIGINAL_OUTGOING[queue_cls]
         self._map_key = None
         self.refresh_map()
         _LOGGER.info(
@@ -253,7 +286,27 @@ class KnxPhysicalOffHook:
                 self._xknx.telegram_queue.unregister_telegram_received_cb(self._cb)
             except (ValueError, AttributeError):
                 pass
-        if (
+        if self._xknx is not None and self._slotted_queue_cls is not None:
+            queue = self._xknx.telegram_queue
+            queue_id = id(queue)
+            hooks = _SLOTTED_HOOKS.get(queue_id)
+            if hooks and self in hooks:
+                hooks.remove(self)
+                if not hooks:
+                    _SLOTTED_HOOKS.pop(queue_id, None)
+            cls = self._slotted_queue_cls
+            still_used = any(
+                type(hook._xknx.telegram_queue) is cls
+                for hook_list in _SLOTTED_HOOKS.values()
+                for hook in hook_list
+                if hook._xknx is not None
+            )
+            if not still_used and cls in _CLASS_ORIGINAL_OUTGOING:
+                if getattr(cls, "process_telegram_outgoing", None) is _dispatch_slotted_outgoing:
+                    cls.process_telegram_outgoing = _CLASS_ORIGINAL_OUTGOING.pop(cls)
+                else:
+                    _CLASS_ORIGINAL_OUTGOING.pop(cls, None)
+        elif (
             self._xknx is not None
             and self._original_outgoing is not None
             and getattr(self._xknx.telegram_queue, "process_telegram_outgoing", None)
@@ -262,6 +315,7 @@ class KnxPhysicalOffHook:
             self._xknx.telegram_queue.process_telegram_outgoing = self._original_outgoing
         self._cb = None
         self._original_outgoing = None
+        self._slotted_queue_cls = None
         self._xknx = None
 
     def invalidate_map(self) -> None:

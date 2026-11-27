@@ -267,3 +267,79 @@ def test_incoming_scene_response_does_not_pause():
         ),
     )
     manager.notify_knx_scene_pause.assert_not_called()
+
+
+def test_slotted_telegram_queue_hook_and_unhook():
+    """Slotted TelegramQueue (xknx >=3.x) falls back to class-level outgoing hook."""
+    import asyncio
+
+    class SlottedQueue:
+        __slots__ = ("sent", "callbacks")
+
+        def __init__(self):
+            self.sent = []
+            self.callbacks = []
+
+        def register_telegram_received_cb(self, cb, match_for_outgoing=False):
+            self.callbacks.append(cb)
+            return cb
+
+        def unregister_telegram_received_cb(self, cb):
+            self.callbacks.remove(cb)
+
+        async def process_telegram_outgoing(self, telegram):
+            self.sent.append(telegram)
+
+    queue = SlottedQueue()
+    other_queue = SlottedQueue()
+    xknx = SimpleNamespace(telegram_queue=queue)
+    hass = MagicMock()
+    hass.data = {"knx": SimpleNamespace(xknx=xknx)}
+
+    mgr1 = MagicMock()
+    mgr1.lights = {"light.bad"}
+    mgr1.is_physical_off.return_value = True
+    mgr1.knx_pause_address_map.return_value = {}
+    hook1 = KnxPhysicalOffHook(hass=hass, manager=mgr1)
+
+    mgr2 = MagicMock()
+    mgr2.lights = {"light.stue"}
+    mgr2.is_physical_off.return_value = False
+    mgr2.knx_pause_address_map.return_value = {}
+    hook2 = KnxPhysicalOffHook(hass=hass, manager=mgr2)
+
+    assert hook1.setup() is True
+    assert hook2.setup() is True
+    hook1._block = {"1/4/0": ["light.bad"]}
+    hook1._switch_gas = {"1/4/0"}
+    hook1._map_key = frozenset(mgr1.lights)
+    hook2._block = {"1/1/0": ["light.stue"]}
+    hook2._switch_gas = {"1/1/0"}
+    hook2._map_key = frozenset(mgr2.lights)
+
+    async def run():
+        # Guarded ON telegram to light.bad is dropped by hook1
+        await queue.process_telegram_outgoing(
+            SimpleNamespace(destination_address="1/4/0", payload=GroupValueWrite(DPTBinary(1))),
+        )
+        # Unguarded telegram passes through to original process_telegram_outgoing
+        allowed = SimpleNamespace(destination_address="1/1/0", payload=GroupValueWrite(DPTBinary(1)))
+        await queue.process_telegram_outgoing(allowed)
+        # Unhooked queue instance still sends normally
+        other_msg = SimpleNamespace(destination_address="1/4/0", payload=GroupValueWrite(DPTBinary(1)))
+        await other_queue.process_telegram_outgoing(other_msg)
+        assert queue.sent == [allowed]
+        assert other_queue.sent == [other_msg]
+
+    asyncio.run(run())
+
+    hook1.unhook()
+    hook2.unhook()
+    # Original descriptor restored on class
+    assert SlottedQueue.process_telegram_outgoing.__name__ == "process_telegram_outgoing"
+    asyncio.run(
+        queue.process_telegram_outgoing(
+            SimpleNamespace(destination_address="1/4/0", payload=GroupValueWrite(DPTBinary(1))),
+        ),
+    )
+    assert len(queue.sent) == 2
